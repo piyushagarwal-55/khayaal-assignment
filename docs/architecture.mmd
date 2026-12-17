@@ -1,0 +1,83 @@
+%%{init: {"theme": "base", "flowchart": {"curve": "basis", "nodeSpacing": 22, "rankSpacing": 34, "padding": 10}, "themeVariables": {"fontFamily": "Arial, Helvetica, sans-serif", "fontSize": "15px", "lineColor": "#222", "clusterBkg": "#ffffff"}}}%%
+flowchart TB
+    IN["<b>Input video</b><br/>854×480 · 24 fps · AI-generated 2D cel-shaded anime"]:::io
+
+    subgraph FE["① Front end · morph/frontend.py"]
+        direction LR
+        F1["<b>Detect</b><br/>anime face + head<br/>YOLO · imgutils"]:::fe --> F2["<b>Fuse + track</b><br/>box fusion<br/>drop fists"]:::fe
+        F2 --> F3["<b>Smooth</b><br/>Kalman + RTS"]:::fe
+        F3 --> F4["<b>Landmarks</b><br/>28-pt HRNet<br/>Procrustes check"]:::fe
+        F4 --> F5["<b>CoTracker3</b><br/>transformer tracks<br/>+ visibility"]:::fe
+        F5 --> F6["<b>Label</b><br/>repair: frontal · profile · tiny<br/>skip: occluded · back · smear"]:::fe
+    end
+
+    TUBE["<b>Face tube</b> · morph/tube.py<br/>stabilised 512×512 crop per frame · masks for eyes / mouth / skin"]:::tube
+
+    subgraph DET["② Morph detectors · which kind of morph?"]
+        direction LR
+        D1["<b>Eye-purple score</b><br/>OpenCV HSV<br/>→ colour morph"]:::det
+        D2["<b>DINOv2 identity dip</b><br/>ViT-S/14 vs on-model frames<br/>→ melt / identity drift"]:::det
+        D3["<b>CLIP realism</b><br/>ViT-B/32 zero-shot<br/>→ style morph"]:::det
+        D1 ~~~ D2 ~~~ D3
+    end
+
+    REF["<b>References</b><br/>character sheet (iris colour, IP-Adapter, palette)<br/>Kiro LoRA · train_lora.py (training only)"]:::ref
+
+    subgraph EXP["③ Repair experts, in parallel · morph/experts.py"]
+        direction LR
+        E0["<b>E0</b> Original<br/>keeps the acting"]:::exp
+        E3["<b>E3</b> Eye warp<br/>OpenCV · open eyes<br/>+ visible face only"]:::exp
+        E4["<b>E4</b> Iris recolour<br/>OpenCV HSV<br/>sheet purple"]:::exp
+        E2["<b>E2</b> SD1.5 anime<br/>+ Kiro LoRA + ControlNet<br/>+ IP-Adapter · fp32"]:::gen
+        E6["<b>E6</b> Identity transfer<br/>Delaunay warp<br/>+ Lab colour match"]:::exp
+        E1["<b>E1</b> Wan2.1-VACE<br/>video inpainting<br/>optional"]:::opt
+        E0 ~~~ E3 ~~~ E4 ~~~ E2 ~~~ E6 ~~~ E1
+    end
+
+    subgraph GATE["④ Gate · morph/gate.py"]
+        direction LR
+        G1["<b>Cost</b> per frame × region × expert<br/>identity + fidelity + flicker + style"]:::gate --> G2["<b>Softmax</b> (logged)<br/><b>Viterbi</b> + switch penalty<br/>3-frame crossfade"]:::gate
+        G2 --> G3["<b>Eye-pop filter</b><br/>revert colour that<br/>pops in and out"]:::gate
+    end
+
+    subgraph REP["⑤ Whole-face repairs, each with an acceptance test · fix.py"]
+        direction LR
+        R1["<b>E5 temporal repair</b><br/>DINOv2 dip → RAFT interpolation<br/>keep if DINOv2 +0.05 · ghost guard"]:::rep
+        R2["<b>Style rescue · E8 best-of-9</b><br/>CLIP realism ≥ 0.2 → E2 samples<br/>keep if CLIP ↓ and DINOv2 ↑"]:::rep
+        R3["<b>E6 acceptance</b><br/>only where DINOv2 &lt; 0.85<br/>keep if DINOv2 +0.02"]:::rep
+        R1 ~~~ R2 ~~~ R3
+    end
+
+    subgraph FIN["⑥ Finish · compose.py · temporal.py · upscale.py"]
+        direction LR
+        S1["<b>Style lock</b><br/>bilateral +<br/>palette pull"]:::fin --> S2["<b>RAFT tube<br/>stabiliser</b>"]:::fin
+        S2 --> S3["<b>Real-ESRGAN</b><br/>animevideov3 2×"]:::fin
+        S3 --> S4["<b>Feathered<br/>paste-back</b>"]:::fin
+        S4 --> S5["<b>E7 output<br/>stabiliser</b>"]:::fin
+    end
+
+    OUT["<b>Output</b> · 1708×960 video · side-by-side · gate_log.json"]:::io
+    MET["<b>Metrics</b> · paired, at input size<br/>CCIP (held out) · eye-purple · rigid jitter · flow flicker"]:::met
+
+    IN --> FE --> TUBE --> DET --> EXP --> GATE --> REP --> FIN --> OUT --> MET
+    REF -.-> EXP
+
+    classDef io fill:#8fd16a,stroke:#3d8b22,stroke-width:2px,color:#111
+    classDef ref fill:#ffd95a,stroke:#c49a00,stroke-width:2px,color:#111
+    classDef fe fill:#d5efc7,stroke:#4f9a35,stroke-width:1.5px,color:#111
+    classDef tube fill:#c4c4c4,stroke:#555,stroke-width:2px,color:#111
+    classDef det fill:#f8d7a8,stroke:#c77d1e,stroke-width:1.5px,color:#111
+    classDef exp fill:#a9d8f0,stroke:#2b7bb0,stroke-width:1.5px,color:#111
+    classDef gen fill:#a6b8f5,stroke:#3a55c4,stroke-width:1.5px,color:#111
+    classDef opt fill:#e9eef8,stroke:#7a8bb8,stroke-dasharray:4 3,color:#333
+    classDef gate fill:#e7b8f0,stroke:#9a3fb0,stroke-width:1.5px,color:#111
+    classDef rep fill:#ffb27a,stroke:#cf6514,stroke-width:1.5px,color:#111
+    classDef fin fill:#f6c6c6,stroke:#b84a4a,stroke-width:1.5px,color:#111
+    classDef met fill:#5bb8e8,stroke:#1f6f9e,stroke-width:2px,color:#111
+
+    style FE fill:#f1f9ec,stroke:#4f9a35,stroke-width:1.5px
+    style DET fill:#fff6e8,stroke:#c77d1e,stroke-width:1.5px
+    style EXP fill:#edf7fc,stroke:#2b7bb0,stroke-width:1.5px
+    style GATE fill:#faeffc,stroke:#9a3fb0,stroke-width:1.5px
+    style REP fill:#fff2e8,stroke:#cf6514,stroke-width:1.5px
+    style FIN fill:#fdf0f0,stroke:#b84a4a,stroke-width:1.5px
