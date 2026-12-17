@@ -1,0 +1,10 @@
+*.mp4
+*.png
+*.jpg
+!docs/**/*.png
+work/
+__pycache__/
+*.pt
+*.pth
+*.safetensors
+weights/

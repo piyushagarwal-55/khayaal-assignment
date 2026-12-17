@@ -1,0 +1,13 @@
+torch>=2.3
+torchvision>=0.18
+numpy
+opencv-python
+pillow
+dghs-imgutils          # anime face/head detection + CCIP identity metric (MIT)
+anime-face-detector    # 28-point anime face landmarks (MIT)
+diffusers>=0.34        # Wan2.1-VACE pipeline (Apache-2.0)
+transformers
+accelerate
+peft                   # Kiro LoRA training (Apache-2.0)
+ftfy
+spandrel               # loads APISR / Real-ESRGAN weights (MIT)
