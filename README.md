@@ -10,11 +10,13 @@ python fix.py input.mp4 output.mp4
 
 You get back a video at **2× resolution** where Kiro's face stays Kiro: the same eyes, the same face, and the same flat cel-shaded style, with no flicker and no visible seams.
 
-| | Clip 1 (faces) | Clip 2 (bonus) |
-|---|---|---|
-| Face shape jitter | **−7.9%** | **−6.7%** |
-| Flicker | **−2.5%** | **−8.0%** |
-| Identity distance to the character sheet | same | **−6.6%** |
+| | Clip 1 vs original | Clip 1 vs upscale only | Clip 2 vs original |
+|---|---|---|---|
+| Face shape jitter | **−6.5%** | **−16.8%** | **−11.7%** |
+| Flicker | **−8.6%** | **−19.1%** | **−13.7%** |
+| Identity distance to the character sheet | +3.8% (see §4) | — | **−3.3%** |
+
+"Upscale only" is the same 2× anime upscaler with no repair at all. It makes the face *worse* (jitter +12%, flicker +13%), which is the brief's point: a sharper broken face is still a broken face.
 
 The rest of this README tells the story in order: what was broken, the idea, how the system is built, what it achieved, and what failed along the way.
 
@@ -125,9 +127,11 @@ Picking the cheapest proposal in each frame separately would make the face jump 
 
 1. **Style lock:** a bilateral filter removes colour noise, and colours are pulled gently toward the sheet's palette. This keeps the fills flat.
 2. **Temporal stabiliser:** the previous output is warped along RAFT flow and blended in, but only where the original video was still. This removes small per-frame noise without freezing real motion like a mouth opening.
-3. **2× upscale** with **Real-ESRGAN animevideov3**, a model trained on anime *video*, so it doesn't add flicker.
-4. **Paste back** the repaired face with a soft-edged mask, so there are no seams or boxes.
-5. **Final stabiliser** on the 2× frames, to clean up noise added by the upscaler.
+3. **Paste back** the repaired face into the frame *at input size*, with a soft-edged mask, so there are no seams or boxes.
+4. **2× upscale** of the whole frame, face included, with **Real-ESRGAN animevideov3**, a model trained on anime *video*. Because the face goes through the upscaler with the rest of the picture, its lines are as crisp as everything around it.
+5. **Final stabiliser** on the 2× frames, to remove the flicker the upscaler adds.
+
+The stabiliser strengths were chosen by a sweep on clip 1 (see §4): the strongest setting that left no visible ghost on the face.
 
 ---
 
@@ -146,12 +150,15 @@ I used four numbers. All of them compare the **same frames with the same labels*
 
 ### Clip 1: the required clip
 
-| Metric | Before | After | Change |
-|---|---|---|---|
-| Identity distance (CCIP, frontal frames) | 0.1459 | 0.1456 | same |
-| Face shape jitter | 0.0292 | **0.0269** | **−7.9%** |
-| Flicker | 14.64 | **14.28** | **−2.5%** |
-| Eye colour (frontal frames) | 0.263 | **0.317** | **+21%** |
+| Metric | Original | Upscale only (control) | **Fixed** | vs original | vs upscale only |
+|---|---|---|---|---|---|
+| Identity distance (CCIP, frontal frames) | 0.1459 | 0.1468 | 0.1514 | +3.8% | +3.1% |
+| Face shape jitter | 0.0292 | 0.0328 | **0.0273** | **−6.5%** | **−16.8%** |
+| Flicker | 14.64 | 16.55 | **13.39** | **−8.6%** | **−19.1%** |
+| Eye colour (frontal frames) | 0.263 | 0.245 | **0.293** | **+11%** | **+20%** |
+| Face sharpness at 2× (higher = crisper) | — | 878 | 618 | — | 70% of the upscaler's |
+
+The last row is a guard: a "fix" that blurs the face would win on jitter and flicker for free. The fixed face keeps 70% of the upscaler's sharpness and stays sharper than the original (Laplacian 1947 → 2810 at input size).
 
 Each morph from §1, and what happened to it:
 
@@ -165,24 +172,27 @@ Each morph from §1, and what happened to it:
 
 ![Change per frame, clip 1](docs/figures/clip1_change_chart.png)
 
-The chart shows how much each frame changed. The grey line is the background, which only went through the 2× upscale. The red line is the face. It stays low everywhere except at the three repairs, so the system only touches what was broken.
+The chart shows how much each frame changed. The grey line is the background, which only went through the 2× upscale. The red line is the face. It sits a little above the background everywhere, because the stabiliser smooths every face frame, and it peaks only at the three repairs.
 
 ### Clip 2: the bonus clip
 
 | Metric | Before | After | Change |
 |---|---|---|---|
-| Identity distance (CCIP) | 0.1357 | **0.1267** | **−6.6%** |
-| Face shape jitter | 0.0342 | **0.0319** | **−6.7%** |
-| Flicker | 10.77 | **9.91** | **−8.0%** |
+| Identity distance (CCIP) | 0.1347 | **0.1303** | **−3.3%** |
+| Face shape jitter | 0.0342 | **0.0302** | **−11.7%** |
+| Flicker | 10.88 | **9.39** | **−13.7%** |
 
 On this clip Kiro has wide "shock" eyes on every frame. That's acting, so there is nothing to recolour. At first the gate wanted to paint purple irises on a few frames, which would have made the colour flash in and out. The pop filter caught that and reverted it.
 
 **Hands** (bonus): the system detects and tracks the gloved hands (2 stable tracks), but it doesn't fix them yet. The hand morph (fist → claw → fingers) happens gradually, and my detector only catches sudden changes. See §5.
 
+**Feet** (bonus): not attempted. The anime detector I use has no foot class, the boots are often cut off by the frame edge, and during the run they are mostly motion blur, so there is no stable track to repair. The plan is in §6.
+
 ### An honest note on the numbers
 
 - Two identity measures disagree on the melted frames 33–34. DINOv2, and my own eyes, say the rebuilt face is much better. CCIP says it's slightly worse. CCIP also scored the *melted* original as better than the sharp frames around it, so it doesn't see melting well. I report both instead of picking the one that agrees with me.
-- An earlier version had a slightly better CCIP on clip 1 (0.1434), but it **added** 3.5% flicker. The brief asks for no flicker, so I chose the version that removes flicker and keeps identity the same.
+- On clip 1, CCIP gets slightly worse (+3.8%). Part of that is the upscaler alone (+0.6% in the control), and part is the stronger stabiliser: when I made it stronger, jitter and flicker fell and CCIP rose a little. I chose stability, because flicker is what the brief asks to remove and what a viewer sees first. An earlier, weaker version kept CCIP equal (0.1456) but removed only 2.5% of the flicker and left the face blurry (next point).
+- **My earlier submitted version had a blurry face.** I pasted the repaired 512 px face *after* upscaling, so the face never went through the anime upscaler and was visibly softer than the rest of the frame (sharpness 393 vs the upscaler's 878). Pasting it before upscaling fixed that (618) and is now the default.
 
 ### How I got here: every full run
 
@@ -196,7 +206,10 @@ On this clip Kiro has wide "shock" eyes on every frame. That's acting, so there 
 | 5 | + Kiro LoRA, style rescue, blink guard | 0.143 | 0.0279 | 15.12 | First real identity improvement |
 | 6–9 | + sheet colours, ghost guard, pop filter | **0.1434** | 0.0280 | 15.15 | Clean on both clips, but flicker +3.5% |
 | 10 | + E6, final stabiliser, 9-sample rescue | 0.1493 | 0.0269 | 14.29 | Flicker fixed, but the rescue chose a bad sample |
-| **11** | Rescue picks the **least-change** sample | 0.1456 | **0.0269** | **14.28** | **Final: every metric equal or better** |
+| 11 | Rescue picks the **least-change** sample | 0.1456 | 0.0269 | 14.28 | Every metric equal or better, but the face is soft |
+| 12 | Upscale-only control + stabiliser sweep | 0.1468 | 0.0260 | 12.38 | Stronger stabiliser works, but the face is still soft |
+| 13 | Paste the face **before** upscaling | 0.1500 | 0.0300 | 14.59 | Face as crisp as the frame; the upscaler adds flicker back |
+| **14** | Stronger final stabiliser for the crisp face | 0.1514 | **0.0273** | **13.39** | **Final: crisp, −19% flicker vs upscale only, no visible ghost** |
 
 *Runs 1–2 compared "before" and "after" on different frames, which wasn't fair, so their identity numbers aren't shown. From run 3 on, everything is measured on the same frames.*
 
@@ -209,8 +222,11 @@ On this clip Kiro has wide "shock" eyes on every frame. That's acting, so there 
 - **The big video model (Wan2.1-VACE).** It's the most powerful model I tried, and it lost. It took 40 minutes on two GPUs, then smudged the face near the fists and turned the head whip into mush. The gate scored it worse than the simple experts on every frame, so it never reached the output. That is the design working as intended, but it also showed that a 1.3B video model at 480p isn't reliable for a face this small. It stays available as an option.
 - **APISR, a sharper upscaler.** It looked better on single frames, but it processes each frame on its own, so it added **59% flicker**. A model trained on video (Real-ESRGAN animevideov3) fixed that.
 - **E6 identity transfer** (warp the perfect face onto every frame). It works mechanically, but once the eyes are fixed, the rest of Kiro's face is already on-model. Its improvement (+0.01) never passed the bar (+0.02), so it never changed the output. It would matter for a clip where the whole face drifts.
+- **An even stronger stabiliser.** One more step of strength took clip 1's flicker down another 10% (to 12.04), the best number I got. But a faint ghost of the laughing mouth appeared under the "o" mouth on frames 41–45. A number that improves by drawing a ghost is not a fix, so I kept the weaker setting.
+- **Plate lock (`--plate-lock`, off by default).** I tried blending the on-model reference face into *every* frontal frame, not only the broken ones, so all frames share one face design. The eyes became more consistent, but the nose and mouth doubled on frame 53, flicker did not improve, and the held-out identity judge scored it slightly worse (CCIP 0.150 → 0.154). So it stays in the code as an option, off by default.
 - **Picking the "most anime" redraw.** When the rescue picked the redraw CLIP liked best, it chose a glittery, smeared face that scored well and looked worse. Pushing hard against a judge model finds its blind spots. Choosing the redraw that changes the frame least fixed it.
 - **Hands.** Detection and tracking work, but the hand morph is gradual, and my detector only catches sudden drops.
+- **Feet.** Not attempted: no foot detector for anime, boots leave the frame, and most running frames are motion blur.
 
 **Mistakes that taught me something**
 
@@ -227,6 +243,7 @@ On this clip Kiro has wide "shock" eyes on every frame. That's acting, so there 
 ## 6. With two more weeks
 
 - **Fix hands properly:** train a small classifier on hand crops (fist / open / claw) to detect gradual hand morphs, and train a hand LoRA for the redraw expert.
+- **Feet:** label a few hundred boot boxes and fine-tune the anime detector with a foot class; then the same track → tube → gate design applies, with motion-blur frames left alone like the face's smear frames.
 - **Learn the gate:** label about 200 frames as good or bad and learn the gate's weights, instead of setting them by hand.
 - **Redraw keyframes only:** run Stable Diffusion on a few keyframes and spread the result with optical flow. This removes flicker at the source and lets the redraw handle more of the face.
 - **Side-view support:** the sheet has no profile view, which is why frame 94 is hard. Generate a profile with the LoRA and use it as a reference.
@@ -245,6 +262,9 @@ python fix.py morph_test_1.mp4 clip1_fixed.mp4 --sheet kiro_character_sheet.png
 
 # 2. bonus: clip 2 (faces + hands)
 python fix.py morph_test_2.mp4 clip2_fixed.mp4 --sheet kiro_character_sheet.png --hands --work work2
+
+# control: the same 2x upscaler with no repair (the "upscale only" column in section 4)
+python fix.py morph_test_1.mp4 clip1_upscale_only.mp4 --sheet kiro_character_sheet.png --baseline
 
 # 3. see what changed in every frame
 python visualize_changes.py morph_test_1.mp4 clip1_fixed.mp4 --log work/gate_log.json --tracks work/tracks.json --out viz/clip1
@@ -268,7 +288,7 @@ Without the LoRA, the redraw expert still runs; it just has less help with Kiro'
 
 | Hardware | Time per 4-second clip |
 |---|---|
-| **Kaggle, 2× Tesla T4 (free)**, used for all the results above | **19 min** (clip 2 with hands: 23 min) |
+| **Kaggle, 2× Tesla T4 (free)**, used for all the results above | **18 min** (clip 2 with hands: 22 min) |
 | Google Colab T4 (free) | About the same |
 | CPU only | About 1 hour, and the Stable Diffusion experts are skipped |
 
