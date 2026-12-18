@@ -51,13 +51,13 @@ flowchart TB
     subgraph FIN["⑥ Finish · compose.py · temporal.py · upscale.py"]
         direction LR
         S1["<b>Style lock</b><br/>bilateral +<br/>palette pull"]:::fin --> S2["<b>RAFT tube<br/>stabiliser</b>"]:::fin
-        S2 --> S3["<b>Real-ESRGAN</b><br/>animevideov3 2×"]:::fin
-        S3 --> S4["<b>Feathered<br/>paste-back</b>"]:::fin
+        S2 --> S3["<b>Feathered paste-back</b><br/>at input size"]:::fin
+        S3 --> S4["<b>Real-ESRGAN</b><br/>animevideov3 2×<br/>whole frame + face"]:::fin
         S4 --> S5["<b>E7 output<br/>stabiliser</b>"]:::fin
     end
 
     OUT["<b>Output</b> · 1708×960 video · side-by-side · gate_log.json"]:::io
-    MET["<b>Metrics</b> · paired, at input size<br/>CCIP (held out) · eye-purple · rigid jitter · flow flicker"]:::met
+    MET["<b>Metrics</b> · paired, at input size<br/>CCIP (held out) · eye-purple · rigid jitter · flow flicker<br/>vs original and vs upscale-only control · sharpness guard"]:::met
 
     IN --> FE --> TUBE --> DET --> EXP --> GATE --> REP --> FIN --> OUT --> MET
     REF -.-> EXP
